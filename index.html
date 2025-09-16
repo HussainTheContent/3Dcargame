@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Ultimate 3D Ferrari Driving Game with Sounds</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #000; font-family: Arial, sans-serif; }
+    canvas { display: block; }
+    #hud {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      color: white;
+      font-size: 18px;
+      background: rgba(0,0,0,0.5);
+      padding: 10px 15px;
+      border-radius: 10px;
+      line-height: 1.4em;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">Score: 0<br>Speed: 0 km/h<br>Laps: 0</div>
+
+  <!-- Three.js -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/examples/js/loaders/GLTFLoader.js"></script>
+
+  <script>
+    // Scene
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 2000);
+    const renderer = new THREE.WebGLRenderer({antialias: true});
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // Mini-map
+    const mapCamera = new THREE.OrthographicCamera(-60, 60, 60, -60, 0.1, 500);
+    mapCamera.up.set(0, 0, -1);
+    mapCamera.lookAt(0, -1, 0);
+
+    // HUD
+    const hud = document.getElementById("hud");
+    let score = 0, laps = 0, gameOver = false;
+
+    // Lights
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.7);
+    scene.add(hemiLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+    dirLight.position.set(50, 100, -50);
+    scene.add(dirLight);
+
+    // Headlights
+    const leftLight = new THREE.SpotLight(0xffffff, 2, 60, Math.PI/6);
+    const rightLight = new THREE.SpotLight(0xffffff, 2, 60, Math.PI/6);
+    scene.add(leftLight, rightLight);
+
+    // Ground
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(1000, 1000),
+      new THREE.MeshPhongMaterial({color: 0x228B22})
+    );
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    // Road
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 2000),
+      new THREE.MeshPhongMaterial({color: 0x333333})
+    );
+    road.rotation.x = -Math.PI / 2;
+    road.position.y = 0.02;
+    scene.add(road);
+
+    // Loader
+    const loader = new THREE.GLTFLoader();
+
+    // Ferrari
+    let car;
+    loader.load("https://models.poly.pizza/4bfKB4/ferrari_488_gtb.glb", (gltf) => {
+      car = gltf.scene;
+      car.scale.set(0.5, 0.5, 0.5);
+      car.position.set(0, 0.5, 0);
+      scene.add(car);
+    });
+
+    // AI Cars
+    const aiCarModels = [
+      "https://models.poly.pizza/H1wqtL/lambo.glb",
+      "https://models.poly.pizza/YM48iM/bmw.glb",
+      "https://models.poly.pizza/mOEc2G/audi.glb"
+    ];
+    const aiCars = [];
+    function spawnAICar(zPos) {
+      const modelUrl = aiCarModels[Math.floor(Math.random() * aiCarModels.length)];
+      loader.load(modelUrl, (gltf) => {
+        const aiCar = gltf.scene;
+        aiCar.scale.set(0.4, 0.4, 0.4);
+        aiCar.position.set((Math.random() - 0.5) * 60, 0.5, zPos);
+        scene.add(aiCar);
+        aiCars.push(aiCar);
+      });
+    }
+
+    // Obstacles
+    const obstacles = [];
+    function createObstacle(x, z) {
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(3, 3, 3),
+        new THREE.MeshPhongMaterial({color: 0xffa500})
+      );
+      box.position.set(x, 1.5, z);
+      scene.add(box);
+      obstacles.push(box);
+    }
+
+    // Checkpoints
+    const checkpoints = [];
+    function createCheckpoint(z) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(6, 0.5, 16, 100),
+        new THREE.MeshPhongMaterial({color: 0x00ff00})
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(0, 4, z);
+      scene.add(ring);
+      checkpoints.push(ring);
+    }
+
+    // Track setup
+    function spawnTrack() {
+      for (let i = -50; i > -1500; i -= 50) {
+        createObstacle((Math.random() - 0.5) * 60, i);
+        if (i % 200 === 0) createCheckpoint(i - 25);
+        if (i % 150 === 0) spawnAICar(i - 20);
+      }
+    }
+    spawnTrack();
+
+    // Movement
+    let speed = 0, angle = 0;
+    const keys = {};
+    document.addEventListener("keydown", (e) => {
+      keys[e.key.toLowerCase()] = true;
+      if (gameOver && e.key.toLowerCase() === "r") restartGame();
+    });
+    document.addEventListener("keyup", (e) => keys[e.key.toLowerCase()] = false);
+
+    // Restart
+    function restartGame() {
+      score = 0; laps = 0;
+      gameOver = false;
+      hud.innerHTML = `Score: 0<br>Speed: 0 km/h<br>Laps: 0`;
+      if (car) car.position.set(0, 0.5, 0);
+      speed = 0; angle = 0;
+
+      obstacles.forEach(o => scene.remove(o));
+      checkpoints.forEach(c => scene.remove(c));
+      aiCars.forEach(a => scene.remove(a));
+      obstacles.length = 0; checkpoints.length = 0; aiCars.length = 0;
+      spawnTrack();
+    }
+
+    // Sounds
+    const engineSound = new Audio("https://cdn.freesound.org/previews/108/108499_945474-lq.mp3");
+    engineSound.loop = true; engineSound.volume = 0.4;
+    const crashSound = new Audio("https://cdn.freesound.org/previews/174/174491_2437358-lq.mp3");
+    const checkpointSound = new Audio("https://cdn.freesound.org/previews/331/331912_3248244-lq.mp3");
+
+    // Day/Night cycle
+    let time = 0;
+
+    // Animate
+    function animate() {
+      requestAnimationFrame(animate);
+      if (car && !gameOver) {
+        // Controls
+        if (keys["w"] || keys["arrowup"]) speed += 0.05;
+        if (keys["s"] || keys["arrowdown"]) speed -= 0.03;
+        if (keys["a"] || keys["arrowleft"]) angle += 0.04;
+        if (keys["d"] || keys["arrowright"]) angle -= 0.04;
+        if (keys["shift"]) speed += 0.1;
+        speed *= 0.98;
+        speed = Math.max(Math.min(speed, 3), -1.5);
+
+        // Ferrari movement
+        car.rotation.y = angle;
+        car.position.x += Math.sin(angle) * speed;
+        car.position.z += Math.cos(angle) * speed;
+
+        // Camera follow
+        camera.position.x = car.position.x - Math.sin(angle) * 15;
+        camera.position.y = car.position.y + 7;
+        camera.position.z = car.position.z - Math.cos(angle) * 15;
+        camera.lookAt(car.position);
+
+        // Headlights follow
+        leftLight.position.copy(car.position).add(new THREE.Vector3(-1, 2, 2));
+        rightLight.position.copy(car.position).add(new THREE.Vector3(1, 2, 2));
+        leftLight.target.position.copy(car.position).add(new THREE.Vector3(-1, 0, 10));
+        rightLight.target.position.copy(car.position).add(new THREE.Vector3(1, 0, 10));
+        scene.add(leftLight.target, rightLight.target);
+
+        // Mini-map
+        mapCamera.position.set(car.position.x, 120, car.position.z);
+        mapCamera.lookAt(car.position.x, 0, car.position.z);
+
+        // AI cars
+        aiCars.forEach(aiCar => {
+          aiCar.position.z += 0.4;
+          if (aiCar.position.z > car.position.z + 100) {
+            aiCar.position.z = car.position.z - 600;
+            aiCar.position.x = (Math.random() - 0.5) * 60;
+          }
+        });
+
+        // Collisions
+        for (let obs of obstacles) {
+          if (car.position.distanceTo(obs.position) < 3) {
+            crashSound.play();
+            hud.innerHTML = "💥 CRASHED! Press R to Restart";
+            gameOver = true;
+            engineSound.pause();
+          }
+        }
+        for (let aiCar of aiCars) {
+          if (car.position.distanceTo(aiCar.position) < 4) {
+            crashSound.play();
+            hud.innerHTML = "🚗💥 Hit Traffic! Press R to Restart";
+            gameOver = true;
+            engineSound.pause();
+          }
+        }
+
+        // Checkpoints
+        for (let i = checkpoints.length - 1; i >= 0; i--) {
+          if (car.position.distanceTo(checkpoints[i].position) < 6) {
+            checkpointSound.play();
+            scene.remove(checkpoints[i]);
+            checkpoints.splice(i, 1);
+            score += 20;
+            if (score % 200 === 0) laps++;
+          }
+        }
+
+        // HUD update
+        hud.innerHTML = `Score: ${score}<br>Speed: ${(speed*120).toFixed(0)} km/h<br>Laps: ${laps}`;
+
+        // Engine sound pitch with speed
+        if (speed > 0.05 && engineSound.paused) engineSound.play();
+        engineSound.playbackRate = 0.5 + Math.abs(speed) * 0.7;
+        if (speed < 0.05) engineSound.pause();
+
+        // Day/Night
+        time += 0.002;
+        const dayLight = Math.sin(time) * 0.5 + 0.5;
+        scene.background = new THREE.Color().setHSL(0.6, 0.5, 0.5 * dayLight + 0.3);
+        hemiLight.intensity = 0.5 + 0.5 * dayLight;
+        dirLight.intensity = 0.5 + 0.5 * dayLight;
+      }
+
+      // Render
+      renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+      renderer.render(scene, camera);
+
+      // Mini-map render
+      const mapWidth = window.innerWidth / 4;
+      const mapHeight = window.innerHeight / 4;
+      renderer.setViewport(window.innerWidth - mapWidth - 10, 10, mapWidth, mapHeight);
+      renderer.setScissor(window.innerWidth - mapWidth - 10, 10, mapWidth, mapHeight);
+      renderer.setScissorTest(true);
+      renderer.render(scene, mapCamera);
+      renderer.setScissorTest(false);
+    }
+    animate();
+
+    // Resize
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
